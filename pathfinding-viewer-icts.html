@@ -105,8 +105,14 @@
   #grid.dragging-marker .amark{ cursor:grabbing; }
   .amark.astart{ right:4px; top:4px; }
   .amark.agoal{ left:4px; bottom:4px; background:#fff; border-width:3px; border-style:solid; }
-  .robot{ position:absolute; width:56%; height:56%; left:22%; top:22%; border-radius:50%;
-    border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.3); pointer-events:none; box-sizing:border-box; }
+  /* 로봇 원은 칸 안이 아니라 격자 위에 겹친 #robotLayer에 둔다. 칸은 렌더마다 새로 그리지만 로봇 요소는
+     남아 있어야 transition으로 칸 사이를 미끄러지듯 옮길 수 있다. 자리와 크기는 renderRobots가 px로 박는다.
+     z-index는 깜빡이는 충돌 칸(z-index:2)보다 위. 옮기는 시간은 자동재생 한 스텝(TICK_MS)보다 짧아야 한다. */
+  #gridWrap{ position:relative; }
+  #robotLayer{ position:absolute; inset:0; z-index:3; pointer-events:none; }
+  .robot{ position:absolute; left:0; top:0; border-radius:50%; border:2px solid #fff;
+    box-shadow:0 2px 6px rgba(0,0,0,.3); box-sizing:border-box; transition:transform .25s ease-in-out; }
+  @media (prefers-reduced-motion:reduce){ .robot{ transition:none; } }
   .gcell.conflict-pulse{ outline:4px solid var(--bad); outline-offset:-2px; z-index:2; }
   #app[data-editing="1"] #grid{ cursor:crosshair; }
 
@@ -150,7 +156,7 @@
     <div id="agentEditor"></div>
   </div>
   <div class="splitter" data-split="rail" title="드래그해 폭 조절 · 더블클릭하면 기본값"></div>
-  <div id="graphPane"><div id="grid"></div></div>
+  <div id="graphPane"><div id="gridWrap"><div id="grid"></div><div id="robotLayer"></div></div></div>
   <div class="splitter" data-split="right" title="드래그해 폭 조절 · 더블클릭하면 기본값"></div>
   <div id="rightCol">
     <div id="ictPane"><svg id="ictSvg"></svg></div>
@@ -367,13 +373,33 @@ function sizeGridCells(g){
   const wrap=document.getElementById('grid');
   wrap.style.setProperty('--cell', cell+'px');
   wrap.style.setProperty('--cols', g.cols);
+  return cell;
+}
+// 로봇 원을 #robotLayer에 그린다. agentsAt이 없으면(편집 중, 마커를 끄는 중) 로봇을 치운다.
+// smooth=true면 직전 자리에서 새 자리로 미끄러지고, false면 그 자리에 바로 놓는다.
+function renderRobots(g, cell, agentsAt, smooth){
+  const layer=document.getElementById('robotLayer');
+  const n = agentsAt ? g.agents.length : 0;
+  while(layer.children.length > n) layer.lastChild.remove();
+  while(layer.children.length < n){ const el=document.createElement('span'); el.className='robot'; layer.appendChild(el); }
+  const GAP=4, cnt=new Map(), seen=new Map();
+  for(let i=0;i<n;i++) cnt.set(agentsAt[i], (cnt.get(agentsAt[i])||0)+1);
+  for(let i=0;i<n;i++){
+    const key=agentsAt[i], [x,y]=key.split(',').map(Number), el=layer.children[i];
+    const k=seen.get(key)||0; seen.set(key, k+1);
+    const dx=(k-(cnt.get(key)-1)/2)*16;                 // 같은 칸에 겹친 로봇은 옆으로 벌린다
+    el.style.width=el.style.height=(cell*0.56)+'px';
+    el.style.background=g.agents[i].color;
+    el.style.transition = smooth ? '' : 'none';
+    el.style.transform=`translate(${x*(cell+GAP)+cell*0.22+dx}px,${(g.rows-1-y)*(cell+GAP)+cell*0.22}px)`;
+  }
 }
 // renderGridScene: g=격자 모델(DRAFT 편집 중이거나 CURRENT). opts.agentsAt(인덱스별 현재 노드id 배열)가
 // 있으면 재생 중 로봇 원을 그 칸에 겹쳐 그린다. 출발(원)·목표(고리) 마커는 항상 그린다.
 // 셀 비용 숫자·경로 retrace(실타래·화살표)는 그리지 않는다(spec §4.2).
 function renderGridScene(g, opts={}){
-  const { agentsAt, conflict, atConflictTime } = opts;
-  sizeGridCells(g);
+  const { agentsAt, conflict, atConflictTime, smooth } = opts;
+  const cell=sizeGridCells(g);
   let html='';
   for(let row=0; row<g.rows; row++){
     const y=g.rows-1-row; // y 위로(상단이 큰 y), 좌하단 원점
@@ -389,12 +415,6 @@ function renderGridScene(g, opts={}){
       });
       starts.forEach((a,k)=>{ inner+=`<span class="amark astart" style="background:${a.color};top:${4+k*13}px"></span>`; });
       goals.forEach((a,k)=>{ inner+=`<span class="amark agoal" style="border-color:${a.color};bottom:${4+k*13}px"></span>`; });
-      if(agentsAt){
-        const here=[];
-        g.agents.forEach((a,i)=>{ if(agentsAt[i]===key) here.push(a); });
-        here.forEach((a,k)=>{ const dx=(k-(here.length-1)/2)*16;
-          inner+=`<span class="robot" style="background:${a.color};transform:translateX(${dx}px)"></span>`; });
-      }
       let cls='gcell '+(isWall?'wall':'open');
       if(conflict){
         const hit = conflict.type==='vertex' ? conflict.node===key
@@ -405,6 +425,7 @@ function renderGridScene(g, opts={}){
     }
   }
   document.getElementById('grid').innerHTML = html;
+  renderRobots(g, cell, agentsAt, smooth);
 }
 function renderEditGrid(){ renderGridScene(DRAFT, {}); }
 
@@ -606,6 +627,9 @@ function syncAutoBtn(){
   const b=document.getElementById('bAuto'); if(!b) return;
   b.setAttribute('aria-pressed', (PLAYER && PLAYER.autoplaying) ? 'true' : 'false');
 }
+// 직전에 그린 (케이스, 시각). 같은 케이스에서 한 턴만 움직였을 때(◀ ▶, 자동)만 로봇을 미끄러지듯 옮기고,
+// 다른 노드로 건너뛰거나 문제를 바꾸거나 창 크기를 바꿀 때는 바로 놓는다.
+let LAST_VIEW=null;
 function render(){
   const P=PLAYER; if(!P) return;
   syncAutoBtn();
@@ -620,7 +644,9 @@ function render(){
       return path ? path[Math.min(t,path.length-1)] : a.start;
     });
     const conflict=P.subData.conflict;
-    renderGridScene(CURRENT, {agentsAt, conflict, atConflictTime: conflict ? t>=conflict.t : false});
+    const smooth = !!LAST_VIEW && LAST_VIEW.sub===P.subData && Math.abs(LAST_VIEW.t-t)===1;
+    LAST_VIEW={sub:P.subData, t};
+    renderGridScene(CURRENT, {agentsAt, conflict, atConflictTime: conflict ? t>=conflict.t : false, smooth});
     renderTimetable(P.scn, P.subData.asg, conflict, t);
   } else { renderGridScene(CURRENT, {}); }
   renderCandBar();

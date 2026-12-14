@@ -27,7 +27,7 @@
   /* 3열 폭은 손잡이(.splitter)를 끌어 조절한다. 예전 열 사이 1px gap이 하던 구분선 역할은
      이제 손잡이가 대신하므로 gap은 0. 폭은 --railW/--rightW로만 바뀌고 가운데는 1fr. */
   #app{ display:grid;
-    grid-template-columns:var(--railW,260px) 6px 1fr 6px var(--rightW,460px);
+    grid-template-columns:var(--railW,260px) 6px 1fr 6px var(--rightW,380px);
     grid-template-rows:1fr; height:100vh; gap:0; background:#e5e7eb; }
   .splitter{ background:#e5e7eb; cursor:col-resize; position:relative; }
   .splitter::after{ content:''; position:absolute; top:0; bottom:0; left:2px; right:2px;
@@ -100,8 +100,14 @@
   #grid.dragging-marker .amark{ cursor:grabbing; }
   .amark.astart{ right:4px; top:4px; }
   .amark.agoal{ left:4px; bottom:4px; background:#fff; border-width:3px; border-style:solid; }
-  .robot{ position:absolute; width:56%; height:56%; left:22%; top:22%; border-radius:50%;
-    border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.3); pointer-events:none; box-sizing:border-box; }
+  /* 로봇 원은 칸 안이 아니라 격자 위에 겹친 #robotLayer에 둔다. 칸은 렌더마다 새로 그리지만 로봇 요소는
+     남아 있어야 transition으로 칸 사이를 미끄러지듯 옮길 수 있다. 자리와 크기는 renderRobots가 px로 박는다.
+     z-index는 깜빡이는 충돌 칸(z-index:2)보다 위. 옮기는 시간은 자동재생 한 스텝(TICK_MS)보다 짧아야 한다. */
+  #gridWrap{ position:relative; }
+  #robotLayer{ position:absolute; inset:0; z-index:3; pointer-events:none; }
+  .robot{ position:absolute; left:0; top:0; border-radius:50%; border:2px solid #fff;
+    box-shadow:0 2px 6px rgba(0,0,0,.3); box-sizing:border-box; transition:transform .25s ease-in-out; }
+  @media (prefers-reduced-motion:reduce){ .robot{ transition:none; } }
   .gcell.conflict-pulse{ outline:4px solid var(--bad); outline-offset:-2px; z-index:2; }
   #app[data-editing="1"] #grid{ cursor:crosshair; }
 
@@ -143,7 +149,7 @@
     <div id="agentEditor"></div>
   </div>
   <div class="splitter" data-split="rail" title="드래그해 폭 조절 · 더블클릭하면 기본값"></div>
-  <div id="graphPane"><div id="grid"></div></div>
+  <div id="graphPane"><div id="gridWrap"><div id="grid"></div><div id="robotLayer"></div></div></div>
   <div class="splitter" data-split="right" title="드래그해 폭 조절 · 더블클릭하면 기본값"></div>
   <div id="rightCol">
     <div id="treePane"><svg id="treeSvg"></svg></div>
@@ -245,8 +251,7 @@ function highLevel(scn, opts={}){
     // 총비용이 같으면 충돌이 적은 계획부터 본다(트리가 덜 퍼진다). 그래도 같으면 만든 순서.
     open.sort((a,b)=> a.total-b.total || a.nConf-b.nConf);
     const cur=open.shift(), c=cur.conflict;
-    const ev={type:'visit', id:cur.id, children:[]};
-    trace.push(ev);
+    trace.push({type:'visit', id:cur.id});
     if(!c){ solution={costVec:cur.costVec, total:cur.total, plan:cur.paths}; status='solved'; break; }
     if(nodes.length>=maxNodes) break;
     c.agents.forEach((ai, side)=>{
@@ -257,7 +262,7 @@ function highLevel(scn, opts={}){
       const p=lowLevel(adj, scn.agents[ai].start, scn.agents[ai].goal, cons[ai]);
       if(!p) return;                         // 이 금지를 지키는 길이 없다 = 이쪽 가지는 만들지 않는다
       const kid=mk(cur, cons, cur.paths.map((q,i)=> i===ai ? p : q), added);
-      open.push(kid); ev.children.push(kid.id);
+      open.push(kid);
     });
   }
   return {trace, nodes, solution, status, opt:root.costVec.slice()};
@@ -273,11 +278,9 @@ function highLevel(scn, opts={}){
 function renderProcedure(){
   document.getElementById('proc').innerHTML =
    `<ol class="proc"><li>각자 최단 경로를 구한다</li>
-     <li>시간표로 첫 충돌을 찾는다</li>
-     <li>충돌이면 둘로 나눈다
-       <ul><li>한 로봇에게 금지</li><li>상대에게 금지</li></ul></li>
-     <li>그 로봇만 다시 찾는다</li>
-     <li>총비용 작은 노드부터</li>
+     <li>시간표로 충돌을 찾는다</li>
+     <li>충돌이면 금지를 걸어 둘로 나눈다
+       <ul><li>금지당한 로봇만 길을 다시 찾는다</li><li>총비용 작은 것부터</li></ul></li>
      <li>충돌 없는 노드 = 해</li></ol>`;
 }
 window.__SELFTEST = function(scn){
@@ -325,13 +328,33 @@ function sizeGridCells(g){
   const wrap=document.getElementById('grid');
   wrap.style.setProperty('--cell', cell+'px');
   wrap.style.setProperty('--cols', g.cols);
+  return cell;
+}
+// 로봇 원을 #robotLayer에 그린다. agentsAt이 없으면(편집 중, 마커를 끄는 중) 로봇을 치운다.
+// smooth=true면 직전 자리에서 새 자리로 미끄러지고, false면 그 자리에 바로 놓는다.
+function renderRobots(g, cell, agentsAt, smooth){
+  const layer=document.getElementById('robotLayer');
+  const n = agentsAt ? g.agents.length : 0;
+  while(layer.children.length > n) layer.lastChild.remove();
+  while(layer.children.length < n){ const el=document.createElement('span'); el.className='robot'; layer.appendChild(el); }
+  const GAP=4, cnt=new Map(), seen=new Map();
+  for(let i=0;i<n;i++) cnt.set(agentsAt[i], (cnt.get(agentsAt[i])||0)+1);
+  for(let i=0;i<n;i++){
+    const key=agentsAt[i], [x,y]=key.split(',').map(Number), el=layer.children[i];
+    const k=seen.get(key)||0; seen.set(key, k+1);
+    const dx=(k-(cnt.get(key)-1)/2)*16;                 // 같은 칸에 겹친 로봇은 옆으로 벌린다
+    el.style.width=el.style.height=(cell*0.56)+'px';
+    el.style.background=g.agents[i].color;
+    el.style.transition = smooth ? '' : 'none';
+    el.style.transform=`translate(${x*(cell+GAP)+cell*0.22+dx}px,${(g.rows-1-y)*(cell+GAP)+cell*0.22}px)`;
+  }
 }
 // renderGridScene: g=격자 모델(DRAFT 편집 중이거나 CURRENT). opts.agentsAt(인덱스별 현재 노드id 배열)가
 // 있으면 재생 중 로봇 원을 그 칸에 겹쳐 그린다. 출발(원)·목표(고리) 마커는 항상 그린다.
 // 셀 비용 숫자·경로 retrace(실타래·화살표)는 그리지 않는다(spec §4.2).
 function renderGridScene(g, opts={}){
-  const { agentsAt, conflict, atConflictTime } = opts;
-  sizeGridCells(g);
+  const { agentsAt, conflict, atConflictTime, smooth } = opts;
+  const cell=sizeGridCells(g);
   let html='';
   for(let row=0; row<g.rows; row++){
     const y=g.rows-1-row; // y 위로(상단이 큰 y), 좌하단 원점
@@ -347,12 +370,6 @@ function renderGridScene(g, opts={}){
       });
       starts.forEach((a,k)=>{ inner+=`<span class="amark astart" style="background:${a.color};top:${4+k*13}px"></span>`; });
       goals.forEach((a,k)=>{ inner+=`<span class="amark agoal" style="border-color:${a.color};bottom:${4+k*13}px"></span>`; });
-      if(agentsAt){
-        const here=[];
-        g.agents.forEach((a,i)=>{ if(agentsAt[i]===key) here.push(a); });
-        here.forEach((a,k)=>{ const dx=(k-(here.length-1)/2)*16;
-          inner+=`<span class="robot" style="background:${a.color};transform:translateX(${dx}px)"></span>`; });
-      }
       let cls='gcell '+(isWall?'wall':'open');
       if(conflict){
         const hit = conflict.type==='vertex' ? conflict.node===key
@@ -363,6 +380,7 @@ function renderGridScene(g, opts={}){
     }
   }
   document.getElementById('grid').innerHTML = html;
+  renderRobots(g, cell, agentsAt, smooth);
 }
 function renderEditGrid(){ renderGridScene(DRAFT, {}); }
 
@@ -371,44 +389,42 @@ function lblFn(scn){
   const N=new Map(scn.graph.nodes.map(n=>[n.id,n]));
   return id => (N.get(id)||{}).label ?? id;
 }
-// 금지 하나를 글로: "a1 (2,0) t2" = a1은 t2에 (2,0)에 있으면 안 된다.
-// "a1 (1,0)→(2,0) t2" = a1은 t2에 (1,0)에서 (2,0)으로 건너가면 안 된다.
+// 금지 하나를 글로: "a1 ✕ (2,0) t2" = a1은 t2에 (2,0)에 있으면 안 된다.
+// "a1 ✕ (1,0)→(2,0) t2" = a1은 t2에 (1,0)에서 (2,0)으로 건너가면 안 된다.
 function banText(lbl, c){
-  return `a${c.agent+1} ` + (c.type==='vertex' ? lbl(c.node) : lbl(c.from)+'→'+lbl(c.to)) + ` t${c.t}`;
+  return `a${c.agent+1} ✕ ` + (c.type==='vertex' ? lbl(c.node) : lbl(c.from)+'→'+lbl(c.to)) + ` t${c.t}`;
 }
-function renderTree(scn, nodes, revealed, currentId, visitedSoFar){
+// ICTS 뷰어와 같은 방식으로 그린다. 탐색된 전체 트리를 처음부터 보여 주고 열어 보기 전까지는 회색이다.
+// 칩 크기, 글자, 간격, 줄마다 왼쪽부터 채우는 배치도 같다. 다른 점은 둘이다. 세로가 총비용이 아니라
+// 깊이이고(제약 트리는 깊어져도 총비용이 그대로일 수 있다), 자식 칩 위에 그 가지에서 새로 건 금지를 적는다.
+function renderTree(scn, nodes, currentId, visitedSoFar){
   const svg=document.getElementById('treeSvg');
-  // 지금까지 만들어진 노드만 그린다. 충돌이 날 때마다 트리가 둘로 자라는 것이 CBS의 요점이라서
-  // 끝까지 탐색한 트리를 미리 깔아 두지 않는다(ICTS 뷰어와 다른 점).
-  const shown=nodes.filter(n=>revealed.has(n.id));
-  if(!shown.length){ svg.innerHTML=''; return; }
   const kids=new Map();
-  for(const n of shown) if(n.parentId) (kids.get(n.parentId) || kids.set(n.parentId,[]).get(n.parentId)).push(n);
-  // 자리: 잎을 왼쪽부터 한 칸씩 놓고 부모는 자식들의 가운데에 둔다. 세로는 깊이.
-  const RY=78, CW=152, HW=70, HH=22, pos=new Map(); let leaf=0, maxD=0;
+  for(const n of nodes) if(n.parentId) (kids.get(n.parentId) || kids.set(n.parentId,[]).get(n.parentId)).push(n);
+  // 자리: ICTS 뷰어처럼 줄마다 왼쪽부터 채운다. 줄 안의 순서는 트리를 왼쪽부터 내려가며 만난 순서라서
+  // 부모와 자식을 잇는 선이 서로 엇갈리지 않는다.
+  const RY=70, CW=110, pos=new Map(), rowLen=[];
   (function place(n, d){
-    maxD=Math.max(maxD, d);
-    const ks=kids.get(n.id)||[];
-    ks.forEach(k=>place(k, d+1));
-    const x = ks.length ? (pos.get(ks[0].id).x + pos.get(ks[ks.length-1].id).x)/2 : 12+HW+(leaf++)*CW;
-    pos.set(n.id, {x, y:12+HH+d*RY});
-  })(shown[0], 0);
+    rowLen[d]=(rowLen[d]||0)+1;
+    pos.set(n.id, {x:40+(rowLen[d]-1)*CW, y:36+d*RY});
+    (kids.get(n.id)||[]).forEach(k=>place(k, d+1));
+  })(nodes[0], 0);
   const lbl=lblFn(scn);
   let s='';
-  for(const n of shown){ if(n.parentId){
+  for(const n of nodes){ if(n.parentId){
     const p=pos.get(n.parentId), q=pos.get(n.id);
     s+=`<line x1=${p.x} y1=${p.y} x2=${q.x} y2=${q.y} stroke="#c4c9d2" stroke-width="2"/>`; } }
-  for(const n of shown){ const p=pos.get(n.id);
-    // 아직 열어 보지 않은 노드는 회색, 열어 본 노드는 충돌(빨강) 또는 해(초록)
+  for(const n of nodes){ const p=pos.get(n.id);
     const disp = !visitedSoFar.has(n.id) ? 'frontier' : n.conflict ? 'conflict' : 'solution';
     const fill = disp==='solution' ? '#e7f6ec' : disp==='conflict' ? '#fdeceb' : '#f1f3f5';
     const stroke = disp==='solution' ? 'var(--path)' : disp==='conflict' ? 'var(--bad)' : '#aeb4bd';
     const sw = n.id===currentId ? 4 : 2;
+    if(n.added) s+=`<text x=${p.x-38} y=${p.y-23} font-size="10" fill="#6b7280" stroke="#fff" stroke-width="3" paint-order="stroke">${banText(lbl, n.added)}</text>`;
     s+=`<g class="ctnode" data-id="${n.id}" style="cursor:pointer">
-      <rect x=${p.x-HW} y=${p.y-HH} width="${HW*2}" height="${HH*2}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
-      <text x=${p.x} y=${p.y-3} text-anchor="middle" font-size="13" font-weight="700">(${n.costVec.join(',')}) 총 ${n.total}</text>
-      <text x=${p.x} y=${p.y+13} text-anchor="middle" font-size="11" fill="#6b7280">${n.added ? '금지: '+banText(lbl, n.added) : '금지 없음'}</text></g>`; }
-  const vbW=Math.max(300, 24+HW*2+(leaf-1)*CW), vbH=Math.max(120, 24+HH*2+maxD*RY);
+      <rect x=${p.x-38} y=${p.y-18} width="76" height="36" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
+      <text x=${p.x} y=${p.y-2} text-anchor="middle" font-size="13" font-weight="700">(${n.costVec.join(',')})</text>
+      <text x=${p.x} y=${p.y+13} text-anchor="middle" font-size="10" fill="#6b7280">총 ${n.total}</text></g>`; }
+  const vbW=Math.max(300, 114+(Math.max(...rowLen)-1)*CW), vbH=Math.max(120, 66+(rowLen.length-1)*RY);
   svg.setAttribute('viewBox',`0 0 ${vbW} ${vbH}`);
   svg.setAttribute('width', vbW); svg.setAttribute('height', vbH);
   svg.innerHTML=s;
@@ -419,7 +435,7 @@ function renderTree(scn, nodes, revealed, currentId, visitedSoFar){
 // 보이지 않을 때만 가운데로 끌어온다(보일 땐 건드리지 않아 화면이 덜컹거리지 않는다).
 function scrollCurrentIntoView(p){
   const pane=document.getElementById('treePane'); if(!pane||!p) return;
-  const M=80; // 칩 반폭 + 여유
+  const M=60; // 칩 반지름 + 여유
   const l=pane.scrollLeft, t=pane.scrollTop, w=pane.clientWidth, h=pane.clientHeight;
   if(p.x-M < l || p.x+M > l+w) pane.scrollLeft = Math.max(0, p.x - w/2);
   if(p.y-M < t || p.y+M > t+h) pane.scrollTop  = Math.max(0, p.y - h/2);
@@ -441,14 +457,10 @@ function renderTimetable(scn, asg, conflict, upto, rec){
       const dim = t>upto ? ' style="opacity:.35"' : '';
       r+=`<td class="${bad?'cell-bad':''}"${dim}>${lbl(v)}</td>`; }
     rows+=`<tr>${r}</tr>`; });
-  const who = conflict ? conflict.agents.map(i=>scn.agents[i].id).join(', ') : '';
   const cap = conflict
-    ? (conflict.type==='vertex'
-        ? `<div class="badge-bad">충돌: 정점 ${lbl(conflict.node)} @ t${conflict.t} (${who})</div>
-           <div class="badge-bad">둘 중 한 로봇에게 이 칸과 시각을 금지한다</div>`
-        : `<div class="badge-bad">충돌: 간선 ${conflict.nodes.map(lbl).join('↔')} @ t${conflict.t} (${who})</div>
-           <div class="badge-bad">둘 중 한 로봇에게 이 이동을 금지한다</div>`)
-    : `<div class="badge-ok">충돌 없음, 총비용 ${rec.total}</div>`;
+    ? `<div class="badge-bad">충돌: ${conflict.type==='vertex'?'정점':'간선'} @ t${conflict.t}</div>
+       <div class="badge-bad">둘 중 한 로봇에게 이 ${conflict.type==='vertex'?'칸과 시각':'이동'}을 금지한다</div>`
+    : `<div class="badge-ok">충돌 없음</div>`;
   const bans=rec.cons.flat().map(c=>banText(lbl, c));
   document.getElementById('timetablePane').innerHTML =
     `<table class="tt"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>${cap}
@@ -515,11 +527,8 @@ function nodeView(rec){
 }
 function applyEvent(ev){
   const P=PLAYER;
-  if(ev.type==='root'){
-    P.revealed.add(ev.id);
-  } else if(ev.type==='visit'){
+  if(ev.type==='visit'){
     P.current=ev.id; P.visitedSoFar.add(ev.id);
-    ev.children.forEach(id=>P.revealed.add(id)); // 충돌이면 그 자리에서 자식 둘이 생긴다
     P.subData=nodeView(P.byId.get(ev.id));
   }
 }
@@ -584,11 +593,14 @@ function syncAutoBtn(){
   const b=document.getElementById('bAuto'); if(!b) return;
   b.setAttribute('aria-pressed', (PLAYER && PLAYER.autoplaying) ? 'true' : 'false');
 }
+// 직전에 그린 (케이스, 시각). 같은 케이스에서 한 턴만 움직였을 때(◀ ▶, 자동)만 로봇을 미끄러지듯 옮기고,
+// 다른 노드로 건너뛰거나 문제를 바꾸거나 창 크기를 바꿀 때는 바로 놓는다.
+let LAST_VIEW=null;
 function render(){
   const P=PLAYER; if(!P) return;
   syncAutoBtn();
   if(P.hl.status==='capExceeded') setCapWarning(CAP_EXCEEDED_MSG); else clearCapWarning();
-  renderTree(P.scn, P.hl.nodes, P.revealed, P.current, P.visitedSoFar);
+  renderTree(P.scn, P.hl.nodes, P.current, P.visitedSoFar);
   if(P.subData && P.subData.asg.length){
     const t=P.subData.t;
     // 방어: asg/agents 개수가 어긋나도(향후 다른 경로에서 재발하더라도) 던지지 않는다.
@@ -598,7 +610,9 @@ function render(){
       return path ? path[Math.min(t,path.length-1)] : a.start;
     });
     const conflict=P.subData.conflict;
-    renderGridScene(CURRENT, {agentsAt, conflict, atConflictTime: conflict ? t>=conflict.t : false});
+    const smooth = !!LAST_VIEW && LAST_VIEW.sub===P.subData && Math.abs(LAST_VIEW.t-t)===1;
+    LAST_VIEW={sub:P.subData, t};
+    renderGridScene(CURRENT, {agentsAt, conflict, atConflictTime: conflict ? t>=conflict.t : false, smooth});
     renderTimetable(P.scn, P.subData.asg, conflict, t, P.subData.rec);
   } else { renderGridScene(CURRENT, {}); }
 }
@@ -615,10 +629,11 @@ function playNodeAnimation(){
     if(P.subData.t>=P.subData.H){ clearInterval(P.timer); P.timer=null; }
   },TICK_MS);
 }
-// 끝까지 열리지 않은 노드(해를 찾았을 때 대기열에 남아 있던 노드)를 눌렀을 때: 탐색 순서상 자리가
-// 없으므로 트리는 그대로 두고 그 노드의 계획만 보여 준다.
+// 끝까지 열리지 않은 노드(해를 찾았을 때 대기열에 남아 있던 노드)를 눌렀을 때: ICTS 뷰어처럼 탐색이
+// 끝난 시점으로 맞춘 뒤 그 노드의 계획을 보여 준다(조상은 모두 열어 본 노드라 이미 색이 칠해져 있다).
 function selectUnvisitedTreeNode(id){
   const P=PLAYER, rec=P.byId.get(id); if(!rec) return;
+  reconstruct(P.hl.trace.length-1);
   P.visitedSoFar.add(id); P.current=id; P.subData=nodeView(rec);
 }
 window.onTreeNodeClick=function(id, opts){ // 선택 + t=0 (opts.play===false면 재생하지 않고 정지)
@@ -943,10 +958,10 @@ document.addEventListener('mouseup', onUp);
    `def:null`(시간표)은 "기본이 내용 높이(auto)"라는 뜻 — 손대기 전까진 변수를 아예 안 박는다. */
 const SPLITTERS={
   rail : {host:'app',      varName:'--railW',  axis:'x', sign:+1, min:200, max:560, def:260},
-  right: {host:'app',      varName:'--rightW', axis:'x', sign:-1, min:260, max:820, def:460},
+  right: {host:'app',      varName:'--rightW', axis:'x', sign:-1, min:260, max:820, def:380},
   tt   : {host:'rightCol', varName:'--ttH',    axis:'y', sign:-1, min:90,  max:640, def:null},
 };
-const SIZE={rail:260, right:460, tt:null};
+const SIZE={rail:260, right:380, tt:null};
 const CENTER_MIN=260; // 격자가 들어갈 가운데 열의 최소 폭
 const TREE_MIN=160;    // 시간표를 키워도 트리에 남겨 둘 최소 높이
 function roomFor(key){

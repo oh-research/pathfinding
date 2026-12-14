@@ -758,6 +758,7 @@ window.addEventListener('keydown',e=>{ if(EDIT_MODE) return;
 /* ---------- Task 12: 프리셋 드롭다운 + 두 오라클 프리셋(격자 정의)을 로드 ---------- */
 // 아래 두 격자 리터럴은 slide/tools/test/icts/scenarios.mjs 의 SCEN_GRID2x5 / SCEN_LINEBRANCH 와
 // gridToScenario로 파생했을 때 노드·간선이 동일한 격자 표현(오프라인 단일 파일이라 import 불가).
+const PALETTE=['#2f6fed','#e0533d','#2ca05a'];
 const GRID_2x5 = {
   cols:5, rows:2,
   walls: new Set(['0,1','1,1','3,1','4,1']),
@@ -776,9 +777,24 @@ const GRID_LINEBRANCH = {
     {start:[1,1], goal:[2,1], color:'#e0533d'},
   ],
 };
+// 지도는 위 행부터 적고('#' = 벽) 좌표는 왼쪽 아래가 (0,0)이다. pairs = 로봇별 [출발, 목표].
+function gridFromRows(rows, pairs){
+  const walls=new Set(), R=rows.length;
+  rows.forEach((r,i)=>[...r].forEach((ch,x)=>{ if(ch==='#') walls.add(x+','+(R-1-i)); }));
+  return {cols:rows[0].length, rows:R, walls, labels:{},
+    agents:pairs.map(([start,goal],i)=>({start, goal, color:PALETTE[i]}))};
+}
+// soc = 그 문제의 최소 총비용(따로 검증해 둔 값). runSelfTests가 엔진 결과와 맞춰 본다.
 const EXAMPLES = [
-  {name:'2×5 쉬운 문제(대피선)', grid: GRID_2x5},
-  {name:'확정 예시 A-B-C-D+E',   grid: GRID_LINEBRANCH},
+  {name:'2×5 쉬운 문제(대피선)', grid: GRID_2x5, soc:8},
+  {name:'확정 예시 A-B-C-D+E',   grid: GRID_LINEBRANCH, soc:6},
+  {name:'교차로', soc:5, grid: gridFromRows(['#.#','...','#.#'], [[[0,1],[2,1]], [[1,0],[1,2]]])},
+  {name:'자리 바꾸기', soc:4, grid: gridFromRows(['..','..'], [[[0,0],[1,0]], [[1,0],[0,0]]])},
+  {name:'복도와 대피칸', soc:11, grid: gridFromRows(['##.##','.....'], [[[0,0],[4,0]], [[4,0],[0,0]]])},
+  {name:'회전교차로, 로봇 3대', soc:12,
+    grid: gridFromRows(['...','.#.','...'], [[[0,0],[2,2]], [[2,2],[0,0]], [[0,2],[2,0]]])},
+  {name:'십자 복도, 로봇 3대', soc:17,
+    grid: gridFromRows(['##.##','##.##','.....','##.##','##.##'], [[[0,2],[4,2]], [[4,2],[0,2]], [[2,0],[2,4]]])},
 ];
 
 /* ---------- 편집 공용 전역(격자 모델) ---------- */
@@ -786,7 +802,6 @@ const EXAMPLES = [
 // 편집은 항상 DRAFT를 변형하고, EXAMPLES 리터럴은 절대 변형하지 않는다. "편집 완료" 시점에만
 // gridToScenario(DRAFT)의 유효성(scenarioReachable)을 검증해 통과해야 CURRENT=DRAFT로 커밋한다
 // (무효면 DRAFT를 유지한 채 경고만 띄우고 편집 모드에 남는다 — CURRENT/PLAYER.scn은 항상 일치).
-const PALETTE=['#2f6fed','#e0533d','#2ca05a'];
 let EDIT_MODE=false;
 let CURRENT=null;
 let DRAFT=null;
@@ -1104,6 +1119,7 @@ function runSelfTests(){
   eq(highLevel(scnGrid2x5).solution.total, 8, 'grid2x5 해 총8');
   const s=highLevel(scnLinebranch).solution;
   eq(firstConflict(s.plan[0],s.plan[1]), null, '해 무충돌');
+  for(const ex of EXAMPLES) eq(highLevel(gridToScenario(ex.grid)).solution?.total, ex.soc, ex.name+' 총비용 '+ex.soc);
   T.forEach(l=>console.log(l));
   return T.every(l=>l.startsWith('PASS'));
 }

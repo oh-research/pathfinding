@@ -40,7 +40,7 @@
   body.col-resizing, body.col-resizing *{ cursor:col-resize !important; }
   body.row-resizing, body.row-resizing *{ cursor:row-resize !important; }
   #procRail,#graphPane,#rightCol{ background:var(--bg); overflow:auto; }
-  #procRail{ padding:16px 18px; }
+  #procRail{ padding:16px 18px; word-break:keep-all; }
   #graphPane{ display:flex; align-items:safe center; justify-content:safe center; padding:14px; }
   /* 오른쪽 열도 트리↕시간표 높이를 손잡이로 조절한다. --ttH 기본값이 auto라 손대기 전까진
      예전처럼 시간표가 제 내용만큼만 차지하고 트리(1fr)가 나머지를 먹는다. */
@@ -135,7 +135,7 @@
 
   .agent-row{ display:flex; align-items:center; gap:6px; margin:6px 0; font-size:12px; flex-wrap:wrap; }
   .agent-row .dot{ width:10px; height:10px; border-radius:50%; display:inline-block; flex:none; }
-  .agent-row .aid{ font-weight:700; width:20px; }
+  .agent-row .aid{ font-weight:700; width:44px; }
   .agent-row .aslot{ color:var(--muted); }
   .agent-row button{ padding:3px 8px; font-size:11px; }
   .pending-hint{ font-size:12px; color:var(--accent); font-weight:700; margin:4px 0; }
@@ -322,11 +322,11 @@ function lowLevelCandidates(scn, costVec, cap=12){
 /* ---------- Task 7: 절차문 + self-test 훅 ---------- */
 function renderProcedure(){
   document.getElementById('proc').innerHTML =
-   `<ol class="proc"><li>각자 최단 비용을 구한다</li>
-     <li>시간표로 충돌을 찾는다</li>
-     <li>충돌이면 총비용을 한 단계씩 올린다
-       <ul><li>이 비용으로 충돌 없는 배정이 있나?</li><li>없으면 다음 노드로</li></ul></li>
-     <li>충돌 없는 조합 = 해</li></ol>`;
+   `<ol class="proc"><li><b>뿌리</b>: 비용 벡터 (o<sub>1</sub>, …, o<sub>k</sub>). o<sub>i</sub> = 로봇 i의 최단 경로 길이</li>
+     <li>비용이 (c<sub>1</sub>, …, c<sub>k</sub>)인 해가 있는지 <b>검사</b>한다 (시간표에서 충돌을 찾는다)</li>
+     <li>해가 없으면 <b>자식</b> = 한 성분을 1 늘린 비용 벡터
+       <ul><li>총비용이 작은 노드부터 검사한다</li></ul></li>
+     <li>처음 찾은 해에서 멈춘다. 이 해가 최적해다</li></ol>`;
 }
 window.__SELFTEST = function(scn){
   const hl = highLevel(scn);
@@ -483,7 +483,7 @@ function renderTimetable(scn, asg, conflict, upto=Infinity){
   const H=Math.max(...asg.map(p=>p.length))-1;
   let head='<th></th>'; for(let t=0;t<=H;t++) head+=`<th>t${t}</th>`;
   let rows='';
-  scn.agents.forEach((a,i)=>{ let r=`<th style="color:${a.color}">${a.id}</th>`;
+  scn.agents.forEach((a,i)=>{ let r=`<th style="color:${a.color}">로봇 ${i+1}</th>`;
     const path=asg[i]; // 방어: 경로가 없는 에이전트(개수 불일치)는 출발 노드로 대체, 던지지 않음
     for(let t=0;t<=H;t++){ const v = path ? path[Math.min(t,path.length-1)] : a.start;
       const bad = path && conflict && conflict.agents.includes(i) && t===conflict.t
@@ -492,8 +492,8 @@ function renderTimetable(scn, asg, conflict, upto=Infinity){
       r+=`<td class="${bad?'cell-bad':''}"${dim}>${lbl(v)}</td>`; }
     rows+=`<tr>${r}</tr>`; });
   const cap = conflict
-    ? `<div class="badge-bad">충돌: ${conflict.type==='vertex'?'정점':'간선'} @ t${conflict.t}</div>
-       <div class="badge-bad">이 비용으론 충돌 없는 배정 없음(불가)</div>`
+    ? `<div class="badge-bad">${conflict.type==='vertex'?'정점':'간선'} 충돌, t=${conflict.t}</div>
+       <div class="badge-bad">이 비용 벡터의 해는 없다</div>`
     : `<div class="badge-ok">충돌 없음</div>`;
   document.getElementById('timetablePane').innerHTML =
     `<table class="tt"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>${cap}`;
@@ -668,9 +668,9 @@ function renderCandBar(){
   if(!cand || cand.count<=1 || cand.samples.length<cand.count){ el.innerHTML=''; return; } // count===1 => 3-A로 충분, count>cap => 비노출
   el.innerHTML = `<div class="candbar">
     <button id="candPrev">◀</button>
-    <span>배정 ${P.subData.k+1}/${cand.count}</span>
+    <span>경로 조합 ${P.subData.k+1}/${cand.count}</span>
     <button id="candNext">▶</button>
-    <span class="badge-bad">${cand.count}가지 배정 모두 충돌</span>
+    <span class="badge-bad">${cand.count}가지 조합 모두 충돌</span>
   </div>`;
   document.getElementById('candPrev').onclick=()=>cycleCand(-1);
   document.getElementById('candNext').onclick=()=>cycleCand(1);
@@ -756,7 +756,7 @@ document.getElementById('playControls').innerHTML =
   `<h2 class="railhead">재생</h2>
    <div class="stepbar"><button id="bBack">◀ 이전</button><button id="bStep">▶ 다음</button></div>
    <div class="ctlrow"><button id="bAuto" aria-pressed="false">자동</button>
-     <label><input type="checkbox" id="tog3b"> 후보 배정 순회(3-B)</label></div>`;
+     <label><input type="checkbox" id="tog3b"> 같은 비용 벡터의 경로 조합 보기</label></div>`;
 document.getElementById('playControls').className='ctlsec';
 document.getElementById('problemControls').innerHTML =
   `<h2 class="railhead">문제</h2>
@@ -812,15 +812,14 @@ function gridFromRows(rows, pairs){
 }
 // soc = 그 문제의 최소 총비용(따로 검증해 둔 값). runSelfTests가 엔진 결과와 맞춰 본다.
 const EXAMPLES = [
-  {name:'2×5 쉬운 문제(대피선)', grid: GRID_2x5, soc:8},
-  {name:'확정 예시 A-B-C-D+E',   grid: GRID_LINEBRANCH, soc:6},
   {name:'교차로', soc:5, grid: gridFromRows(['#.#','...','#.#'], [[[0,1],[2,1]], [[1,0],[1,2]]])},
   {name:'자리 바꾸기', soc:4, grid: gridFromRows(['..','..'], [[[0,0],[1,0]], [[1,0],[0,0]]])},
   {name:'복도와 대피칸', soc:11, grid: gridFromRows(['##.##','.....'], [[[0,0],[4,0]], [[4,0],[0,0]]])},
-  {name:'회전교차로, 로봇 3대', soc:12,
+  {name:'회전교차로 (로봇 3대)', soc:12,
     grid: gridFromRows(['...','.#.','...'], [[[0,0],[2,2]], [[2,2],[0,0]], [[0,2],[2,0]]])},
-  {name:'십자 복도, 로봇 3대', soc:17,
+  {name:'십자 복도 (로봇 3대)', soc:17,
     grid: gridFromRows(['##.##','##.##','.....','##.##','##.##'], [[[0,2],[4,2]], [[4,2],[0,2]], [[2,0],[2,4]]])},
+  {name:'예시 실습 (A-B-C-D와 E)', grid: GRID_LINEBRANCH, soc:6},
 ];
 
 /* ---------- 편집 공용 전역(격자 모델) ---------- */
@@ -994,13 +993,13 @@ function renderAgentEditor(){
   const rows = g.agents.map((a,i)=>`
     <div class="agent-row">
       <span class="dot" style="background:${a.color}"></span>
-      <span class="aid">a${i+1}</span>
+      <span class="aid">로봇 ${i+1}</span>
       <span class="aslot">출발 (${a.start.join(',')})</span>
       <span class="aslot">목표 (${a.goal.join(',')})</span>
       <button data-act="del" data-idx="${i}" ${delDisabled}>삭제</button>
     </div>`).join('');
   const hint = EDIT_MODE ? `<div class="pending-hint">격자에서 출발(●)·목표(고리) 마커를 드래그해 옮기세요</div>` : '';
-  el.innerHTML = `<h2 class="railhead">에이전트</h2>${hint}${rows}
+  el.innerHTML = `<h2 class="railhead">로봇</h2>${hint}${rows}
     <button id="bAddAgent" ${addDisabled}>로봇 추가</button>`;
   el.querySelectorAll('button[data-act="del"]').forEach(btn=>{
     btn.onclick=()=>{ if(!btn.disabled) delAgentDraft(+btn.dataset.idx); };
@@ -1039,7 +1038,7 @@ const SPLITTERS={
   right: {host:'app',      varName:'--rightW', axis:'x', sign:-1, min:260, max:820, def:380},
   tt   : {host:'rightCol', varName:'--ttH',    axis:'y', sign:-1, min:90,  max:640, def:null},
 };
-const SIZE={rail:260, right:380, tt:null};
+const SIZE={rail:320, right:380, tt:null};
 const CENTER_MIN=260; // 격자가 들어갈 가운데 열의 최소 폭
 const ICT_MIN=160;    // 시간표를 키워도 트리에 남겨 둘 최소 높이
 function roomFor(key){
@@ -1117,7 +1116,8 @@ window.addEventListener('resize', ()=>{
 });
 setSplit('rail', SIZE.rail); setSplit('right', SIZE.right);
 
-CURRENT = cloneGrid(EXAMPLES[0].grid); // 기본 = 2×5
+CURRENT = cloneGrid(EXAMPLES[2].grid); // 기본 = 덱 「ICTS 실습 페이지」의 퍼즐 「복도와 대피칸」
+document.getElementById('preset').value = '2';
 loadScenario(gridToScenario(CURRENT));
 renderAgentEditor();
 syncModeUI();
@@ -1134,12 +1134,12 @@ syncModeUI();
 
 /* ---------- Task 16: 인페이지 self-test 스위트 ---------- */
 // gridToScenario(EXAMPLES[i].grid)로 파생한 시나리오에서 엔진을 돌려 확인한다. 콘솔에 PASS/FAIL 한 줄씩 출력.
-// EXAMPLES[0]=grid2x5, EXAMPLES[1]=linebranch(확정 예시). ?selftest=1 이면 로드 시 자동 실행.
+// 2×5와 linebranch는 예시 순서와 무관하게 지도 상수로 직접 만든다. ?selftest=1 이면 로드 시 자동 실행.
 function runSelfTests(){
   const T=[];
   const eq=(a,b,m)=>T.push((JSON.stringify(a)===JSON.stringify(b)?'PASS':'FAIL')+' '+m);
-  const scnGrid2x5 = gridToScenario(EXAMPLES[0].grid);
-  const scnLinebranch = gridToScenario(EXAMPLES[1].grid);
+  const scnGrid2x5 = gridToScenario(GRID_2x5);
+  const scnLinebranch = gridToScenario(GRID_LINEBRANCH);
   eq(highLevel(scnLinebranch).trace.filter(e=>e.type==='visit').map(e=>e.costVec),
      [[3,1],[3,2],[4,1],[3,3]], 'linebranch 방문열');
   eq(highLevel(scnGrid2x5).solution.total, 8, 'grid2x5 해 총8');

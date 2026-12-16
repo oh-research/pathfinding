@@ -40,7 +40,7 @@
   body.col-resizing, body.col-resizing *{ cursor:col-resize !important; }
   body.row-resizing, body.row-resizing *{ cursor:row-resize !important; }
   #procRail,#graphPane,#rightCol{ background:var(--bg); overflow:auto; }
-  #procRail{ padding:16px 18px; }
+  #procRail{ padding:16px 18px; word-break:keep-all; }
   #graphPane{ display:flex; align-items:safe center; justify-content:safe center; padding:14px; }
   /* 오른쪽 열도 트리↕시간표 높이를 손잡이로 조절한다. --ttH 기본값이 auto라 손대기 전까진
      예전처럼 시간표가 제 내용만큼만 차지하고 트리(1fr)가 나머지를 먹는다. */
@@ -128,7 +128,7 @@
 
   .agent-row{ display:flex; align-items:center; gap:6px; margin:6px 0; font-size:12px; flex-wrap:wrap; }
   .agent-row .dot{ width:10px; height:10px; border-radius:50%; display:inline-block; flex:none; }
-  .agent-row .aid{ font-weight:700; width:20px; }
+  .agent-row .aid{ font-weight:700; width:44px; }
   .agent-row .aslot{ color:var(--muted); }
   .agent-row button{ padding:3px 8px; font-size:11px; }
   .pending-hint{ font-size:12px; color:var(--accent); font-weight:700; margin:4px 0; }
@@ -277,11 +277,11 @@ function highLevel(scn, opts={}){
 /* ---------- Task 7: 절차문 + self-test 훅 ---------- */
 function renderProcedure(){
   document.getElementById('proc').innerHTML =
-   `<ol class="proc"><li>각자 최단 경로를 구한다</li>
-     <li>시간표로 충돌을 찾는다</li>
-     <li>충돌이면 금지를 걸어 둘로 나눈다
-       <ul><li>금지당한 로봇만 길을 다시 찾는다</li><li>총비용 작은 것부터</li></ul></li>
-     <li>충돌 없는 노드 = 해</li></ol>`;
+   `<ol class="proc"><li><b>뿌리</b>: 제약 없이 각자의 최단 경로를 구한다</li>
+     <li><b>충돌 하나</b>를 고른다: 로봇 i, j, 정점 v, 시각 t (시간표에서 찾는다)</li>
+     <li><b>자식 둘</b>: 제약 (i, v, t)를 더한 노드와 제약 (j, v, t)를 더한 노드
+       <ul><li>제약 (i, v, t) = 로봇 i는 시각 t에 정점 v에 있을 수 없다</li><li>제약을 받은 로봇만 제약을 지키는 최단 경로를 다시 구한다</li></ul></li>
+     <li><b>총비용이 작은 노드</b>부터 본다. 충돌이 없는 첫 노드가 해다</li></ol>`;
 }
 window.__SELFTEST = function(scn){
   const hl = highLevel(scn);
@@ -389,10 +389,12 @@ function lblFn(scn){
   const N=new Map(scn.graph.nodes.map(n=>[n.id,n]));
   return id => (N.get(id)||{}).label ?? id;
 }
-// 금지 하나를 글로: "a1 ✕ (2,0) t2" = a1은 t2에 (2,0)에 있으면 안 된다.
-// "a1 ✕ (1,0)→(2,0) t2" = a1은 t2에 (1,0)에서 (2,0)으로 건너가면 안 된다.
-function banText(lbl, c){
-  return `a${c.agent+1} ✕ ` + (c.type==='vertex' ? lbl(c.node) : lbl(c.from)+'→'+lbl(c.to)) + ` t${c.t}`;
+// 제약 하나를 글로(덱의 (i, v, t) 순서): "로봇 1, (2,0), t=2" = 로봇 1은 시각 2에 (2,0)에 있을 수 없다.
+// "로봇 1, (1,0)→(2,0), t=2" = 로봇 1은 시각 2에 (1,0)에서 (2,0)으로 건너갈 수 없다.
+// short = 트리 가지 위의 짧은 꼴("로봇1 (2,0) t=2"). 긴 꼴은 시간표 아래 목록에 쓴다.
+function banText(lbl, c, short){
+  const v = c.type==='vertex' ? lbl(c.node) : lbl(c.from)+'→'+lbl(c.to);
+  return short ? `로봇${c.agent+1} ${v} t=${c.t}` : `로봇 ${c.agent+1}, ${v}, t=${c.t}`;
 }
 // ICTS 뷰어와 같은 방식으로 그린다. 탐색된 전체 트리를 처음부터 보여 주고 열어 보기 전까지는 회색이다.
 // 칩 크기, 글자, 간격, 줄마다 왼쪽부터 채우는 배치도 같다. 다른 점은 둘이다. 세로가 총비용이 아니라
@@ -419,7 +421,7 @@ function renderTree(scn, nodes, currentId, visitedSoFar){
     const fill = disp==='solution' ? '#e7f6ec' : disp==='conflict' ? '#fdeceb' : '#f1f3f5';
     const stroke = disp==='solution' ? 'var(--path)' : disp==='conflict' ? 'var(--bad)' : '#aeb4bd';
     const sw = n.id===currentId ? 4 : 2;
-    if(n.added) s+=`<text x=${p.x-38} y=${p.y-23} font-size="10" fill="#6b7280" stroke="#fff" stroke-width="3" paint-order="stroke">${banText(lbl, n.added)}</text>`;
+    if(n.added) s+=`<text x=${p.x-38} y=${p.y-23} font-size="10" fill="#6b7280" stroke="#fff" stroke-width="3" paint-order="stroke">${banText(lbl, n.added, true)}</text>`;
     s+=`<g class="ctnode" data-id="${n.id}" style="cursor:pointer">
       <rect x=${p.x-38} y=${p.y-18} width="76" height="36" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>
       <text x=${p.x} y=${p.y-2} text-anchor="middle" font-size="13" font-weight="700">(${n.costVec.join(',')})</text>
@@ -449,7 +451,7 @@ function renderTimetable(scn, asg, conflict, upto, rec){
   const H=Math.max(...asg.map(p=>p.length))-1;
   let head='<th></th>'; for(let t=0;t<=H;t++) head+=`<th>t${t}</th>`;
   let rows='';
-  scn.agents.forEach((a,i)=>{ let r=`<th style="color:${a.color}">${a.id}</th>`;
+  scn.agents.forEach((a,i)=>{ let r=`<th style="color:${a.color}">로봇 ${i+1}</th>`;
     const path=asg[i]; // 방어: 경로가 없는 에이전트(개수 불일치)는 출발 노드로 대체, 던지지 않음
     for(let t=0;t<=H;t++){ const v = path ? path[Math.min(t,path.length-1)] : a.start;
       const bad = path && conflict && conflict.agents.includes(i) && t===conflict.t
@@ -458,13 +460,13 @@ function renderTimetable(scn, asg, conflict, upto, rec){
       r+=`<td class="${bad?'cell-bad':''}"${dim}>${lbl(v)}</td>`; }
     rows+=`<tr>${r}</tr>`; });
   const cap = conflict
-    ? `<div class="badge-bad">충돌: ${conflict.type==='vertex'?'정점':'간선'} @ t${conflict.t}</div>
-       <div class="badge-bad">둘 중 한 로봇에게 이 ${conflict.type==='vertex'?'칸과 시각':'이동'}을 금지한다</div>`
+    ? `<div class="badge-bad">${conflict.type==='vertex'?'정점':'간선'} 충돌, t=${conflict.t}</div>
+       <div class="badge-bad">충돌한 두 로봇에게 각각 제약을 하나씩 더해 자식 둘을 만든다</div>`
     : `<div class="badge-ok">충돌 없음</div>`;
   const bans=rec.cons.flat().map(c=>banText(lbl, c));
   document.getElementById('timetablePane').innerHTML =
     `<table class="tt"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>${cap}
-     <div class="banlist">이 노드의 금지: ${bans.length ? bans.join(' / ') : '없음'}</div>`;
+     <div class="banlist">이 노드의 제약: ${bans.length ? bans.join(' / ') : '없음'}</div>`;
 }
 
 /* ---------- 시나리오 유효성 검사 + 경고 표시(편집 중 도달 불가 방어) ---------- */
@@ -734,15 +736,14 @@ function gridFromRows(rows, pairs){
 }
 // soc = 그 문제의 최소 총비용(따로 검증해 둔 값). runSelfTests가 엔진 결과와 맞춰 본다.
 const EXAMPLES = [
-  {name:'2×5 쉬운 문제(대피선)', grid: GRID_2x5, soc:8},
-  {name:'확정 예시 A-B-C-D+E',   grid: GRID_LINEBRANCH, soc:6},
   {name:'교차로', soc:5, grid: gridFromRows(['#.#','...','#.#'], [[[0,1],[2,1]], [[1,0],[1,2]]])},
   {name:'자리 바꾸기', soc:4, grid: gridFromRows(['..','..'], [[[0,0],[1,0]], [[1,0],[0,0]]])},
   {name:'복도와 대피칸', soc:11, grid: gridFromRows(['##.##','.....'], [[[0,0],[4,0]], [[4,0],[0,0]]])},
-  {name:'회전교차로, 로봇 3대', soc:12,
+  {name:'회전교차로 (로봇 3대)', soc:12,
     grid: gridFromRows(['...','.#.','...'], [[[0,0],[2,2]], [[2,2],[0,0]], [[0,2],[2,0]]])},
-  {name:'십자 복도, 로봇 3대', soc:17,
+  {name:'십자 복도 (로봇 3대)', soc:17,
     grid: gridFromRows(['##.##','##.##','.....','##.##','##.##'], [[[0,2],[4,2]], [[4,2],[0,2]], [[2,0],[2,4]]])},
+  {name:'예시 실습 (A-B-C-D와 E)', grid: GRID_LINEBRANCH, soc:6},
 ];
 
 /* ---------- 편집 공용 전역(격자 모델) ---------- */
@@ -916,13 +917,13 @@ function renderAgentEditor(){
   const rows = g.agents.map((a,i)=>`
     <div class="agent-row">
       <span class="dot" style="background:${a.color}"></span>
-      <span class="aid">a${i+1}</span>
+      <span class="aid">로봇 ${i+1}</span>
       <span class="aslot">출발 (${a.start.join(',')})</span>
       <span class="aslot">목표 (${a.goal.join(',')})</span>
       <button data-act="del" data-idx="${i}" ${delDisabled}>삭제</button>
     </div>`).join('');
   const hint = EDIT_MODE ? `<div class="pending-hint">격자에서 출발(●)·목표(고리) 마커를 드래그해 옮기세요</div>` : '';
-  el.innerHTML = `<h2 class="railhead">에이전트</h2>${hint}${rows}
+  el.innerHTML = `<h2 class="railhead">로봇</h2>${hint}${rows}
     <button id="bAddAgent" ${addDisabled}>로봇 추가</button>`;
   el.querySelectorAll('button[data-act="del"]').forEach(btn=>{
     btn.onclick=()=>{ if(!btn.disabled) delAgentDraft(+btn.dataset.idx); };
@@ -961,7 +962,7 @@ const SPLITTERS={
   right: {host:'app',      varName:'--rightW', axis:'x', sign:-1, min:260, max:820, def:380},
   tt   : {host:'rightCol', varName:'--ttH',    axis:'y', sign:-1, min:90,  max:640, def:null},
 };
-const SIZE={rail:260, right:380, tt:null};
+const SIZE={rail:320, right:380, tt:null};
 const CENTER_MIN=260; // 격자가 들어갈 가운데 열의 최소 폭
 const TREE_MIN=160;    // 시간표를 키워도 트리에 남겨 둘 최소 높이
 function roomFor(key){
@@ -1039,7 +1040,8 @@ window.addEventListener('resize', ()=>{
 });
 setSplit('rail', SIZE.rail); setSplit('right', SIZE.right);
 
-CURRENT = cloneGrid(EXAMPLES[0].grid); // 기본 = 2×5
+CURRENT = cloneGrid(EXAMPLES[2].grid); // 기본 = 덱 「CBS 실습 페이지」의 퍼즐 「복도와 대피칸」
+document.getElementById('preset').value = '2';
 loadScenario(gridToScenario(CURRENT));
 renderAgentEditor();
 syncModeUI();
